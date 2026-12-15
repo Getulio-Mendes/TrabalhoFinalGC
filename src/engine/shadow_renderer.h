@@ -10,6 +10,7 @@
 
 #include <vector>
 #include <algorithm>
+#include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <string>
@@ -23,15 +24,18 @@ public:
     const size_t MAX_INSTANCE_COUNT = 10000;    
 
     // Constructor
-    ShadowRenderer(unsigned int shadowW = 1024, unsigned int shadowH = 1024, unsigned int maxPoint = 20, float pointFar = 80.0f, float dir_cull_radius = 80.0f)
+    ShadowRenderer(unsigned int shadowW = 1024, unsigned int shadowH = 1024, unsigned int maxPoint = 20, float pointFar = 80.0f, float dir_cull_radius = 300.0f)
         : SHADOW_WIDTH(shadowW), SHADOW_HEIGHT(shadowH), MAX_POINT_SHADOWS(maxPoint), pointLightFarPlane(pointFar),
-          dirDepthMap(0), dirDepthFBO(0), globalCullRadius(dir_cull_radius), sharedInstanceVBO(0)
+          dirNearDepthMap(0), dirNearDepthFBO(0), dirDepthMap(0), dirDepthFBO(0),
+          spotDepthMap(0), spotDepthFBO(0), globalCullRadius(dir_cull_radius), sharedInstanceVBO(0)
     {
         pointDepthMaps.assign(MAX_POINT_SHADOWS, 0);
         pointDepthFBOs.assign(MAX_POINT_SHADOWS, 0);
     }
 
     ~ShadowRenderer() {
+        if (dirNearDepthMap) glDeleteTextures(1, &dirNearDepthMap);
+        if (dirNearDepthFBO) glDeleteFramebuffers(1, &dirNearDepthFBO);
         if (dirDepthMap) glDeleteTextures(1, &dirDepthMap);
         if (dirDepthFBO) glDeleteFramebuffers(1, &dirDepthFBO);
         for (unsigned int i = 0; i < pointDepthMaps.size(); ++i) {
@@ -44,7 +48,24 @@ public:
     }
 
     void Init() {
-        // --- 1. Directional Light (2D Texture) ---
+        // --- 1A. Directional Light Cascade 0 (Near / Ship 2D Texture) ---
+        glGenFramebuffers(1, &dirNearDepthFBO);
+        glGenTextures(1, &dirNearDepthMap);
+        glBindTexture(GL_TEXTURE_2D, dirNearDepthMap);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, NEAR_SHADOW_WIDTH, NEAR_SHADOW_HEIGHT, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+        float nearBorderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, nearBorderColor);
+        glBindFramebuffer(GL_FRAMEBUFFER, dirNearDepthFBO);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dirNearDepthMap, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        // --- 1B. Directional Light Cascade 1 (Far / World 2D Texture) ---
         glGenFramebuffers(1, &dirDepthFBO);
         glGenTextures(1, &dirDepthMap);
         glBindTexture(GL_TEXTURE_2D, dirDepthMap);
@@ -76,7 +97,7 @@ public:
             glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
 
             glBindFramebuffer(GL_FRAMEBUFFER, pointDepthFBOs[i]);
-            // Faces attached dynamically in render loop
+            // Cubemap attached via glFramebufferTexture in render loop (layered geometry shader)
             glDrawBuffer(GL_NONE);
             glReadBuffer(GL_NONE);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -128,116 +149,107 @@ public:
         GLint prevFBO = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevFBO);
 
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LESS);
         glEnable(GL_CULL_FACE);
-        glCullFace(GL_FRONT); // Peter-panning fix
 
-        // // 2. Render Directional Light (Sun)
-        // {
-        //     float near_plane = 1.0f, far_plane = 500.0f;
-        //     // Ortho box size matches globalCullRadius roughly
-        //     glm::mat4 lightProjection = glm::ortho(-60.0f, 60.0f, -60.0f, 60.0f, near_plane, far_plane);
-            
-        //     // Sun follows player on X/Z plane to keep shadows high resolution around player
-        //     glm::vec3 sunTarget = player.Position;
-        //     glm::vec3 sunPosAdjusted = sunTarget + glm::normalize(sunPos) * 100.0f; // Keep sun vector but centered relative to player
-            
-        //     glm::mat4 lightView = glm::lookAt(sunPosAdjusted, sunTarget, glm::vec3(0.0f, 0.0f, -1.0f));
-        //     dirLightSpaceMatrix = lightProjection * lightView;
+        // 2A. Directional Cascade 0 (Near / Ship): tight +/-10 ortho with GL_BACK culling for ship open edges
+        RenderDirectionalCascade(sunPos, items, asteroidField, player, spaceshipModel, simpleDepthShader,
+                                 10.0f, 1.0f, 400.0f, 200.0f,
+                                 NEAR_SHADOW_WIDTH, NEAR_SHADOW_HEIGHT, dirNearDepthFBO,
+                                 GL_BACK, 200.0f, true, dirNearLightSpaceMatrix);
 
-        //     glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
-        //     glBindFramebuffer(GL_FRAMEBUFFER, dirDepthFBO);
-        //     glClear(GL_DEPTH_BUFFER_BIT);
-        //     glEnable(GL_POLYGON_OFFSET_FILL);
-        //     glPolygonOffset(2.0f, 2.0f);
-            
-        //     simpleDepthShader.use();
-        //     simpleDepthShader.setMat4("lightSpaceMatrix", dirLightSpaceMatrix);
-         
-        //     // Pass: Center = Player, Radius = globalCullRadius
-        //     RenderSceneDepthInternal(simpleDepthShader, asteroidField, player, spaceshipModel, items, 
-        //                              player.Position, globalCullRadius);
-        //     glDisable(GL_POLYGON_OFFSET_FILL);
-        //     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        // }
+        // 2B. Directional Cascade 1 (Far / World): wide +/-300 ortho with GL_FRONT culling; skip ship self-cast
+        RenderDirectionalCascade(sunPos, items, asteroidField, player, spaceshipModel, simpleDepthShader,
+                                 300.0f, 1.0f, 800.0f, 400.0f,
+                                 SHADOW_WIDTH, SHADOW_HEIGHT, dirDepthFBO,
+                                 GL_FRONT, globalCullRadius * 1.5f, false, dirLightSpaceMatrix);
 
-        // // 3. Render Point Lights (Closest N lights)
-        // {
-        //     // Gather valid lights
-        //     std::vector<glm::vec3> pointLightPositions;
-        //     for (const auto& it : items) {
-        //         if (it.isLightSource && pointLightPositions.size() < MAX_POINT_SHADOWS)
-        //             pointLightPositions.push_back(it.position);
-        //     }
+        // 3. Render Point Lights (Closest N lights)
+        {
+            // Gather valid lights
+            std::vector<glm::vec3> pointLightPositions;
+            for (const auto& it : items) {
+                if (pointLightPositions.size() < MAX_POINT_SHADOWS)
+                    pointLightPositions.push_back(it.position);
+            }
 
-        //     // Sort by distance to player
-        //     activePointIndices.clear();
-        //     if (!pointLightPositions.empty()) {
-        //         std::vector<int> idx(pointLightPositions.size());
-        //         for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)i;
+            // Sort by distance to player
+            activePointIndices.clear();
+            if (!pointLightPositions.empty()) {
+                std::vector<int> idx(pointLightPositions.size());
+                for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)i;
                 
-        //         std::sort(idx.begin(), idx.end(), [&](int a, int b) {
-        //             return glm::distance(pointLightPositions[a], player.Position) < glm::distance(pointLightPositions[b], player.Position);
-        //         });
+                std::sort(idx.begin(), idx.end(), [&](int a, int b) {
+                    return glm::distance(pointLightPositions[a], player.Position) < glm::distance(pointLightPositions[b], player.Position);
+                });
                 
-        //         // Only render closest 3 lights
-        //         int take = std::min((int)idx.size(), 1);
-        //         for (int i = 0; i < take; ++i) activePointIndices.push_back(idx[i]);
-        //     }
+                // Only render shadow cubemap for the closest point light
+                int take = std::min((int)idx.size(), 1);
+                for (int i = 0; i < take; ++i) activePointIndices.push_back(idx[i]);
+            }
 
-        //     // Projection for Cubemap
-        //     float aspect = (float)SHADOW_WIDTH / (float)SHADOW_HEIGHT;
-        //     glm::mat4 shadowProj = glm::perspective(glm::radians(90.0f), aspect, 1.0f, pointLightFarPlane);
+            // Projection for Cubemap
+            float aspect = (float)SHADOW_WIDTH / (float)SHADOW_HEIGHT;
+            glm::mat4 shadowProj = glm::perspective(glm::radians(90.0f), aspect, 1.0f, pointLightFarPlane);
 
-        //     glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+            glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
             
-        //     for (int sel = 0; sel < (int)activePointIndices.size(); ++sel) {
-        //         int i = activePointIndices[sel];
-        //         glm::vec3 lightPos = pointLightPositions[i];
+            for (int sel = 0; sel < (int)activePointIndices.size(); ++sel) {
+                int i = activePointIndices[sel];
+                glm::vec3 lightPos = pointLightPositions[i];
 
-        //         std::vector<glm::mat4> shadowTransforms;
-        //         shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 1, 0, 0), glm::vec3(0,-1, 0)));
-        //         shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(-1, 0, 0), glm::vec3(0,-1, 0)));
-        //         shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0, 1, 0), glm::vec3(0, 0, 1)));
-        //         shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0,-1, 0), glm::vec3(0, 0,-1)));
-        //         shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0, 0, 1), glm::vec3(0,-1, 0)));
-        //         shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0, 0,-1), glm::vec3(0,-1, 0)));
+                std::vector<glm::mat4> shadowTransforms;
+                shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 1, 0, 0), glm::vec3(0,-1, 0)));
+                shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3(-1, 0, 0), glm::vec3(0,-1, 0)));
+                shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0, 1, 0), glm::vec3(0, 0, 1)));
+                shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0,-1, 0), glm::vec3(0, 0,-1)));
+                shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0, 0, 1), glm::vec3(0,-1, 0)));
+                shadowTransforms.push_back(shadowProj * glm::lookAt(lightPos, lightPos + glm::vec3( 0, 0,-1), glm::vec3(0,-1, 0)));
 
-        //         glBindFramebuffer(GL_FRAMEBUFFER, pointDepthFBOs[i]);
-        //         glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMaps[i], 0);
-        //         glClear(GL_DEPTH_BUFFER_BIT);
+                glBindFramebuffer(GL_FRAMEBUFFER, pointDepthFBOs[i]);
+                glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, pointDepthMaps[i], 0);
+                glClear(GL_DEPTH_BUFFER_BIT);
 
-        //         pointDepthShader.use();
-        //         for (int m = 0; m < 6; ++m)
-        //             pointDepthShader.setMat4("shadowMatrices[" + std::to_string(m) + "]", shadowTransforms[m]);
-        //         pointDepthShader.setVec3("lightPos", lightPos);
-        //         pointDepthShader.setFloat("far_plane", pointLightFarPlane);
+                pointDepthShader.use();
+                for (int m = 0; m < 6; ++m)
+                    pointDepthShader.setMat4("shadowMatrices[" + std::to_string(m) + "]", shadowTransforms[m]);
+                pointDepthShader.setVec3("lightPos", lightPos);
+                pointDepthShader.setFloat("far_plane", pointLightFarPlane);
 
-        //         // Pass: Center = Light, Radius = pointLightFarPlane
-        //         RenderSceneDepthInternal(pointDepthShader, asteroidField, player, spaceshipModel, items, 
-        //                                  lightPos, pointLightFarPlane);
+                // Pass: Center = Light, Radius = pointLightFarPlane (skip player ship to avoid self-acne)
+                RenderSceneDepthInternal(pointDepthShader, asteroidField, player, spaceshipModel, items, 
+                                         lightPos, pointLightFarPlane, false);
 
-        //         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        //     }
-        // }
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            }
+        }
 
         // 4. Render Spotlight (Flashlight)
         {
-            glDisable(GL_CULL_FACE);
+            // Front-face culling + polygon offset prevents self-shadow acne on lit surfaces
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_FRONT);
+            glBindTexture(GL_TEXTURE_2D, spotDepthMap);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+            glBindTexture(GL_TEXTURE_2D, 0);
+
             glEnable(GL_DEPTH_TEST);
             glDepthMask(GL_TRUE);
             glDepthFunc(GL_LESS);
 
+            // FOV = 32 deg covers the full 30 deg spotlight cone (outerCutOff = 15 deg half-angle) with margin;
+            // near = 1.0f preserves depth buffer precision across [1, 150]
+            float fov = 32.0f;
+            glm::mat4 spotProj = glm::perspective(glm::radians(fov), 1.0f, 1.0f, spotLightFarPlane);
 
-
-            float fov = 15.0f; // Slightly wider than visual cone to avoid clipping
-            float aspect = (float)SHADOW_WIDTH / (float)SHADOW_HEIGHT;
-            glm::mat4 spotProj = glm::perspective(glm::radians(fov), 1.0f, 0.1f, spotLightFarPlane);
-
-            glm::vec3 lightPos = player.Position + player.GetForwardVector() * 2.0f + 2.0f;
-            glm::vec3 forward = normalize(player.GetForwardVector());
-            glm::vec3 right   = normalize(cross(glm::vec3(0,1,0), forward));
-            glm::vec3 up      = normalize(cross(forward, right));
+            glm::vec3 lightPos = player.Position + player.GetForwardVector() * 2.0f + glm::vec3(0.0f, 1.0f, 0.0f);
+            glm::vec3 forward = glm::normalize(player.GetForwardVector());
+            // Guard against collinearity when pitching nearly straight up/down
+            glm::vec3 worldUp = (std::abs(forward.y) > 0.99f) ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            glm::vec3 right   = glm::normalize(glm::cross(worldUp, forward));
+            glm::vec3 up      = glm::normalize(glm::cross(forward, right));
 
             glm::mat4 spotView = glm::lookAt(lightPos, lightPos + forward, up);
 
@@ -248,17 +260,17 @@ public:
             glClearDepth(1.0);
             glClear(GL_DEPTH_BUFFER_BIT);
 
-            //glEnable(GL_POLYGON_OFFSET_FILL);
-            //glPolygonOffset(2.0f, 4.0f);
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(2.0f, 4.0f);
 
             simpleDepthShader.use();
             simpleDepthShader.setMat4("lightSpaceMatrix", spotLightSpaceMatrix);
 
             // Pass: Center = Light Position, Radius = spotLightFarPlane
             RenderSceneDepthInternal(simpleDepthShader, asteroidField, player, spaceshipModel, items, 
-                                     lightPos, spotLightFarPlane);
+                                     lightPos, spotLightFarPlane, false);
 
-            //glDisable(GL_POLYGON_OFFSET_FILL);
+            glDisable(GL_POLYGON_OFFSET_FILL);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
@@ -275,8 +287,15 @@ public:
 
         shader.use();
         
-        // 1. Bind Directional Shadow Map
+        // 1A. Bind Directional Near Cascade Shadow Map (Ship)
         shader.setBool("useShadows", true);
+        shader.setInt("dirNearShadowMap", texUnit);
+        glActiveTexture(GL_TEXTURE0 + texUnit);
+        glBindTexture(GL_TEXTURE_2D, dirNearDepthMap);
+        shader.setMat4("dirNearLightSpaceMatrix", dirNearLightSpaceMatrix);
+        texUnit++;
+
+        // 1B. Bind Directional Far Cascade Shadow Map (World)
         shader.setInt("dirShadowMap", texUnit);
         glActiveTexture(GL_TEXTURE0 + texUnit);
         glBindTexture(GL_TEXTURE_2D, dirDepthMap);
@@ -332,18 +351,24 @@ public:
     }
 
     // Public members to allow debug access if needed
+    float GetSpotLightFarPlane() const { return spotLightFarPlane; }
     std::vector<unsigned int> pointDepthMaps;
     std::vector<unsigned int> pointDepthFBOs;
+    unsigned int dirNearDepthMap, dirNearDepthFBO;
+    unsigned int dirDepthMap, dirDepthFBO;
+    unsigned int spotDepthMap, spotDepthFBO;
+ 
 
 private:
+    const unsigned int NEAR_SHADOW_WIDTH = 1024;
+    const unsigned int NEAR_SHADOW_HEIGHT = 1024;
     unsigned int SHADOW_WIDTH, SHADOW_HEIGHT, MAX_POINT_SHADOWS;
     float pointLightFarPlane;
     float globalCullRadius; 
 
-    unsigned int dirDepthMap, dirDepthFBO;
-    unsigned int spotDepthMap, spotDepthFBO;
     float spotLightFarPlane = 150.0f;
 
+    glm::mat4 dirNearLightSpaceMatrix = glm::mat4(1.0f);
     glm::mat4 dirLightSpaceMatrix = glm::mat4(1.0f);
     glm::mat4 spotLightSpaceMatrix = glm::mat4(1.0f);
 
@@ -353,6 +378,64 @@ private:
     unsigned int sharedInstanceVBO;
     std::vector<glm::mat4> tempMatrixBuffer;
 
+    // Render one directional shadow cascade with texel snapping to avoid shimmering
+    void RenderDirectionalCascade(const glm::vec3& sunPos,
+                                  const std::vector<Item>& items,
+                                  AsteroidField& asteroidField,
+                                  Player& player,
+                                  Model& spaceshipModel,
+                                  Shader& simpleDepthShader,
+                                  float orthoHalfSize,
+                                  float nearPlane,
+                                  float farPlane,
+                                  float sunOffset,
+                                  unsigned int shadowW,
+                                  unsigned int shadowH,
+                                  unsigned int fbo,
+                                  GLenum cullFace,
+                                  float cullRadius,
+                                  bool renderPlayer,
+                                  glm::mat4& outLightSpaceMatrix)
+    {
+        glm::mat4 lightProjection = glm::ortho(-orthoHalfSize, orthoHalfSize, -orthoHalfSize, orthoHalfSize, nearPlane, farPlane);
+
+        glm::vec3 lightDir = glm::normalize(sunPos);
+        // Fallback up vector avoids collinearity with nearly vertical sun directions
+        glm::vec3 lightUp = (std::abs(lightDir.y) > 0.99f) ? glm::vec3(0.0f, 0.0f, -1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+        glm::vec3 sunTarget = player.Position;
+        glm::vec3 sunPosAdjusted = sunTarget + lightDir * sunOffset;
+
+        glm::mat4 lightView = glm::lookAt(sunPosAdjusted, sunTarget, lightUp);
+        outLightSpaceMatrix = lightProjection * lightView;
+
+        // Texel snapping: lock world origin to the shadow-map texel grid to prevent shimmering
+        glm::vec4 shadowOrigin = outLightSpaceMatrix * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        shadowOrigin.x *= static_cast<float>(shadowW) * 0.5f;
+        shadowOrigin.y *= static_cast<float>(shadowH) * 0.5f;
+        glm::vec2 roundedOrigin = glm::round(glm::vec2(shadowOrigin.x, shadowOrigin.y));
+        glm::vec2 roundOffset = roundedOrigin - glm::vec2(shadowOrigin.x, shadowOrigin.y);
+        roundOffset.x *= 2.0f / static_cast<float>(shadowW);
+        roundOffset.y *= 2.0f / static_cast<float>(shadowH);
+        lightProjection[3].x += roundOffset.x;
+        lightProjection[3].y += roundOffset.y;
+        outLightSpaceMatrix = lightProjection * lightView;
+
+        glCullFace(cullFace);
+        glViewport(0, 0, shadowW, shadowH);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(2.0f, 4.0f);
+
+        simpleDepthShader.use();
+        simpleDepthShader.setMat4("lightSpaceMatrix", outLightSpaceMatrix);
+
+        RenderSceneDepthInternal(simpleDepthShader, asteroidField, player, spaceshipModel, items,
+                                 player.Position, cullRadius, renderPlayer);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
     // Internal Scene Renderer
     void RenderSceneDepthInternal(Shader &depthShader, 
                                   AsteroidField& asteroidField, 
@@ -360,15 +443,16 @@ private:
                                   Model& spaceshipModel, 
                                   const std::vector<Item>& items, 
                                   const glm::vec3& cullCenter, 
-                                  float currentPassRadius) 
+                                  float currentPassRadius,
+                                  bool renderPlayer) 
     {
         depthShader.use();
-
-        // 1. Render Player (Always)
-        depthShader.setBool("useInstancing", false);
-        depthShader.setMat4("model", player.GetModelMatrix());
-        player.Draw(depthShader, spaceshipModel);
-
+        if (renderPlayer) {
+            // 1. Render Player (when enabled for this pass)
+            depthShader.setBool("useInstancing", false);
+            depthShader.setMat4("model", player.GetModelMatrix());
+            player.Draw(depthShader, spaceshipModel);
+        }
         // 2. Render Asteroids (Optimized Instanced Batching)
         if (!asteroidField.asteroidModel.meshes.empty()) {
             
@@ -386,11 +470,13 @@ private:
                     // Match Mesh
                     if (ast.MeshIndex != (int)meshIdx) continue;
 
-                    // Distance Culling
-                    float dist = glm::distance(ast.Position, cullCenter);
+                    // Distance culling using world-space mesh center (OBJ sub-meshes have non-zero LocalCenter offsets)
+                    glm::mat4 modelMatrix = ast.GetModelMatrix();
+                    glm::vec3 astWorldCenter = glm::vec3(modelMatrix * glm::vec4(ast.LocalCenter, 1.0f));
+                    float dist = glm::distance(astWorldCenter, cullCenter);
                     if (dist > (currentPassRadius + (ast.LocalRadius * ast.Scale))) continue;
 
-                    tempMatrixBuffer.push_back(ast.GetModelMatrix());
+                    tempMatrixBuffer.push_back(modelMatrix);
                 }
 
                 if (tempMatrixBuffer.empty()) continue;
@@ -427,9 +513,11 @@ private:
             glBindBuffer(GL_ARRAY_BUFFER, 0);
         }
 
-        // 3. Render Items (Simple Distance Cull)
+        // 3. Render Items (reset useInstancing after instanced asteroids, and skip light's own item sphere)
+        depthShader.setBool("useInstancing", false);
         for (const auto& item : items) {
-            if (glm::distance(item.position, cullCenter) > currentPassRadius + 2.0f) continue;
+            float dist = glm::distance(item.position, cullCenter);
+            if (dist < 0.5f || dist > currentPassRadius + 2.0f) continue;
             
             glm::mat4 model = glm::mat4(1.0f);
             model = glm::translate(model, item.position);

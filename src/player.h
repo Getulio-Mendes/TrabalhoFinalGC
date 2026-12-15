@@ -185,7 +185,7 @@ public:
 
     void SetSpotlight(Shader& shader) {
         glm::vec3 forward = GetForwardVector();
-        shader.setVec3("spotLight.position", Position + forward * 1.5f);
+        shader.setVec3("spotLight.position", Position + forward * 2.0f + glm::vec3(0.0f, 1.0f, 0.0f));
         shader.setVec3("spotLight.direction", forward);
         shader.setVec3("spotLight.ambient", 0.0f, 0.0f, 0.0f);
         shader.setVec3("spotLight.diffuse", 0.8f, 0.8f, 0.8f);
@@ -200,10 +200,6 @@ public:
     void Draw(Shader& shader, Model& model) {
         shader.setMat4("model", GetModelMatrix());
         model.Draw(shader);
-        
-        // Update spotlight position and direction
-        shader.setVec3("spotLight.position", Position + GetForwardVector() * 8.0f);
-        shader.setVec3("spotLight.direction", GetForwardVector());
     }
 
     glm::mat4 GetHitboxModelMatrix() {

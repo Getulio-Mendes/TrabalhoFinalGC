@@ -33,7 +33,9 @@ struct DirLight {
 };
 uniform DirLight dirLight;
 
-// Directional shadow map (2D)
+// Directional shadow maps (2D: Cascade 0 near ship, Cascade 1 far world)
+uniform sampler2D dirNearShadowMap;
+uniform mat4 dirNearLightSpaceMatrix;
 uniform sampler2D dirShadowMap;
 uniform mat4 dirLightSpaceMatrix;
 
@@ -51,6 +53,7 @@ struct PointLight {
     vec3 specular;
 };
 #define MAX_POINT_LIGHTS 20
+// Active point-light shadow maps are signaled via pointShadowFarPlanes[i] > 0.0
 #define MAX_POINT_LIGHTS_SHADOWS 1
 
 uniform PointLight pointLights[MAX_POINT_LIGHTS];
@@ -62,7 +65,7 @@ uniform float pointShadowFarPlanes[MAX_POINT_LIGHTS];
 
 
 // Forward declarations for shadow helper functions (using index-based sampling)
-float CalcShadowCubeIndex(vec3 fragPos, vec3 lightPos, float far_plane, int shadowIndex);
+float CalcShadowCubeIndex(vec3 fragPos, vec3 normal, vec3 lightPos, float far_plane, int shadowIndex);
 vec3 CalcPointLightWithShadow(PointLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec3 diffColor, vec3 specColor, int shadowIndex, float far_plane);
 
 // Spot Light
@@ -97,27 +100,27 @@ uniform float fogEnd = 100.0;
 vec3 CalcDirLight(DirLight light, vec3 normal, vec3 viewDir, vec3 diffColor, vec3 specColor);
 vec3 CalcPointLight(PointLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec3 diffColor, vec3 specColor);
 vec3 CalcSpotLight(SpotLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec3 diffColor, vec3 specColor);
-// Shadow helper for 2D shadow maps (directional and spot)
-float CalcShadow2D(sampler2D shadowMap, mat4 lightSpaceMatrix, vec3 fragPos, vec3 normal, vec3 lightDir);
+// Shadow helpers for 2D shadow maps (directional cascades and spot)
+float CalcShadow2D(sampler2D shadowMap, mat4 lightSpaceMatrix, vec3 fragPos, vec3 normal, vec3 lightDir, float minBias, float maxBias, float normalBias);
+float CalcDirShadow(vec3 fragPos, vec3 normal, vec3 lightDir);
 
 void main()
 {
-
-    if(useSingleColor)
+    if (useSingleColor)
     {
         FragColor = vec4(singleColor, alpha);
         return;
     }
 
-    // Unlit mode for Skybox (Just return texture color)
-    if(isUnlit)
+    // Unlit mode for Skybox / Items (just return texture or object color)
+    if (isUnlit)
     {
         vec3 color;
-        if(hasDiffuse == 1)
+        if (hasDiffuse == 1)
             color = texture(texture_diffuse1, TexCoords).rgb;
         else
             color = objectColor;
-            
+
         FragColor = vec4(color, alpha);
         return;
     }
@@ -140,21 +143,20 @@ void main()
     vec3 norm = normalize(Normal);
     vec3 viewDir = normalize(viewPos - FragPos);
 
-  
     vec3 result = CalcDirLight(dirLight, norm, viewDir, diffColor, specColor);
-    
+
     vec3 pointLightsResult = vec3(0.0);
-    for(int i = 0; i < nPointLights; i++) {
-        if (i < MAX_POINT_LIGHTS_SHADOWS && useShadows) {
-            float farp = pointShadowFarPlanes[i];
+    for (int i = 0; i < nPointLights && i < MAX_POINT_LIGHTS; i++) {
+        float farp = pointShadowFarPlanes[i];
+        if (useShadows && farp > 0.0) {
             pointLightsResult += CalcPointLightWithShadow(pointLights[i], norm, FragPos, viewDir, diffColor, specColor, i, farp);
         } else {
             pointLightsResult += CalcPointLight(pointLights[i], norm, FragPos, viewDir, diffColor, specColor);
         }
     }
-    
-    vec3 spotLightResult = CalcSpotLight(spotLight, norm, FragPos, viewDir, diffColor, specColor);    
-    
+
+    vec3 spotLightResult = CalcSpotLight(spotLight, norm, FragPos, viewDir, diffColor, specColor);
+
     result *= brightness;
 
     // Apply Fog
@@ -187,10 +189,25 @@ vec3 CalcDirLight(DirLight light, vec3 normal, vec3 viewDir, vec3 diffColor, vec
     vec3 specular = light.specular * spec * specColor;
 
     float shadow = 0.0;
-    if(useShadows){
-        shadow = CalcShadow2D(dirShadowMap, dirLightSpaceMatrix, FragPos, normal, lightDir);
+    if (useShadows) {
+        shadow = CalcDirShadow(FragPos, normal, lightDir);
     }
     return (ambient + (1.0 - shadow) * (diffuse + specular));
+}
+
+// Select near ship cascade when inside its inner bounds; otherwise fall back to far world cascade
+float CalcDirShadow(vec3 fragPos, vec3 normal, vec3 lightDir)
+{
+    vec4 nearLight = dirNearLightSpaceMatrix * vec4(fragPos, 1.0);
+    if (nearLight.w > 0.0) {
+        vec3 nearProj = (nearLight.xyz / nearLight.w) * 0.5 + 0.5;
+        if (nearProj.x >= 0.02 && nearProj.x <= 0.98 &&
+            nearProj.y >= 0.02 && nearProj.y <= 0.98 &&
+            nearProj.z >= 0.0 && nearProj.z <= 1.0) {
+            return CalcShadow2D(dirNearShadowMap, dirNearLightSpaceMatrix, fragPos, normal, lightDir, 0.0002, 0.0008, 0.03);
+        }
+    }
+    return CalcShadow2D(dirShadowMap, dirLightSpaceMatrix, fragPos, normal, lightDir, 0.0015, 0.004, 0.35);
 }
 
 // Calculates the color when using a point light.
@@ -220,14 +237,23 @@ vec3 CalcPointLight(PointLight light, vec3 normal, vec3 fragPos, vec3 viewDir, v
 }
 
 // Simple omnidirectional shadow for point lights using a cubemap (single sample)
-float CalcShadowCube(vec3 fragPos, vec3 lightPos, float far_plane, samplerCube shadowMap)
+float CalcShadowCube(vec3 fragPos, vec3 normal, vec3 lightPos, float far_plane, samplerCube shadowMap)
 {
-    vec3 fragToLight = fragPos - lightPos;
+    vec3 rawFragToLight = fragPos - lightPos;
+    if (length(rawFragToLight) >= far_plane) return 0.0; // Outside point light shadow range
+
+    vec3 lightDir = normalize(-rawFragToLight);
+    float NdotL = dot(normal, lightDir);
+    if (NdotL <= 0.0) return 1.0;
+
+    vec3 fragToLight = (fragPos + normal * 0.15) - lightPos;
     float currentDepth = length(fragToLight);
+    if (currentDepth >= far_plane) return 0.0;
+
     float closestDepth = texture(shadowMap, fragToLight).r;
     closestDepth *= far_plane; // undo [0,1]
-    float shadow = currentDepth - bias > closestDepth ? 1.0 : 0.0;
-    return shadow;
+    float currentBias = max(0.35 * (1.0 - NdotL), 0.15);
+    return currentDepth - currentBias > closestDepth ? 1.0 : 0.0;
 }
 
 // Point light calculation with shadow sampling (index-based)
@@ -250,7 +276,7 @@ vec3 CalcPointLightWithShadow(PointLight light, vec3 normal, vec3 fragPos, vec3 
 
     float shadow = 0.0;
     if (far_plane > 0.0) {
-        shadow = CalcShadowCubeIndex(fragPos, light.position, far_plane, shadowIndex);
+        shadow = CalcShadowCubeIndex(fragPos, normal, light.position, far_plane, shadowIndex);
     }
 
     // Apply shadow to diffuse and specular only
@@ -259,9 +285,17 @@ vec3 CalcPointLightWithShadow(PointLight light, vec3 normal, vec3 fragPos, vec3 
 }
 
 // Sample and compare using sampler index
-float CalcShadowCubeIndex(vec3 fragPos, vec3 lightPos, float far_plane, int shadowIndex) {
-    vec3 fragToLight = fragPos - lightPos;
+float CalcShadowCubeIndex(vec3 fragPos, vec3 normal, vec3 lightPos, float far_plane, int shadowIndex) {
+    vec3 rawFragToLight = fragPos - lightPos;
+    if (length(rawFragToLight) >= far_plane) return 0.0; // Outside point light shadow range
+
+    vec3 lightDir = normalize(-rawFragToLight);
+    float NdotL = dot(normal, lightDir);
+    if (NdotL <= 0.0) return 1.0;
+
+    vec3 fragToLight = (fragPos + normal * 0.15) - lightPos;
     float currentDepth = length(fragToLight);
+    if (currentDepth >= far_plane) return 0.0;
     float closestDepth = 0.0;
     // Manually select the correct sampler to avoid dynamic sampler-array indexing
     if (shadowIndex == 0) closestDepth = texture(pointShadows[0], fragToLight).r;
@@ -286,25 +320,42 @@ float CalcShadowCubeIndex(vec3 fragPos, vec3 lightPos, float far_plane, int shad
     else if (shadowIndex == 19) closestDepth = texture(pointShadows[19], fragToLight).r;
     else closestDepth = texture(pointShadows[0], fragToLight).r;
     closestDepth *= far_plane;   // undo [0;1]
-    float shadow = currentDepth - bias > closestDepth ? 1.0 : 0.0;
+    float currentBias = max(0.35 * (1.0 - NdotL), 0.15);
+    float shadow = currentDepth - currentBias > closestDepth ? 1.0 : 0.0;
     return shadow;
 }
 
-float CalcShadow2D(sampler2D shadowMap, mat4 lightSpaceMatrix, vec3 fragPos, vec3 normal, vec3 lightDir) {
+float CalcShadow2D(sampler2D shadowMap, mat4 lightSpaceMatrix, vec3 fragPos, vec3 normal, vec3 lightDir, float minBias, float maxBias, float normalBias) {
+    // 1. Check raw fragment against light frustum before applying normal offset
     vec4 fragPosLight = lightSpaceMatrix * vec4(fragPos, 1.0);
-    vec3 projCoords = fragPosLight.xyz / fragPosLight.w;
-    projCoords = projCoords * 0.5 + 0.5; // Map to [0, 1]
+    if (fragPosLight.w <= 0.0) return 0.0; // Behind perspective light
+    vec3 rawProj = (fragPosLight.xyz / fragPosLight.w) * 0.5 + 0.5;
+    if (rawProj.z > 1.0 || rawProj.z < 0.0 ||
+        rawProj.x < 0.0 || rawProj.x > 1.0 ||
+        rawProj.y < 0.0 || rawProj.y > 1.0) return 0.0;
 
-    if (projCoords.z > 1.0) return 0.0;
+    // 2. Back-facing surfaces inside the frustum are self-shadowed; skip depth lookup
+    // because GL_FRONT culling writes back faces into the shadow map
+    float NdotL = dot(normal, lightDir);
+    if (NdotL <= 0.0) return 1.0;
+
+    // 3. Normal-offset bias shifts sample along surface normal to eliminate grazing-angle acne
+    vec3 samplePos = fragPos + normal * normalBias;
+    vec4 sampleLight = lightSpaceMatrix * vec4(samplePos, 1.0);
+    if (sampleLight.w <= 0.0) return 0.0;
+    vec3 projCoords = (sampleLight.xyz / sampleLight.w) * 0.5 + 0.5;
+    if (projCoords.z > 1.0 || projCoords.z < 0.0 ||
+        projCoords.x < 0.0 || projCoords.x > 1.0 ||
+        projCoords.y < 0.0 || projCoords.y > 1.0) return 0.0;
     
-    // 1. Adaptive Bias: Increases bias based on slope to prevent "Triangular Acne"
-    float currentBias = max(0.005 * (1.0 - dot(normal, lightDir)), 0.0005);
+    // 4. Adaptive Bias: small slope-scaled bias (paired with front-face culling + polygon offset)
+    float currentBias = max(maxBias * (1.0 - NdotL), minBias);
 
     float currentDepth = projCoords.z;
     float shadow = 0.0;
     vec2 texelSize = 1.0 / textureSize(shadowMap, 0);
     
-    // 2. PCF (Percentage-Closer Filtering): Samples 9 pixels to smooth edges
+    // 5. PCF (Percentage-Closer Filtering): Samples 9 pixels to smooth edges
     for(int x = -1; x <= 1; ++x) {
         for(int y = -1; y <= 1; ++y) {
             float pcfDepth = texture(shadowMap, projCoords.xy + vec2(x, y) * texelSize).r; 
@@ -341,8 +392,8 @@ vec3 CalcSpotLight(SpotLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec
     specular *= attenuation * intensity;
 
     float shadow = 0.0;
-    if(useShadows){
-        shadow = CalcShadow2D(spotShadowMap, spotLightSpaceMatrix, fragPos, normal, lightDir);
+    if (useShadows && intensity > 0.0) {
+        shadow = CalcShadow2D(spotShadowMap, spotLightSpaceMatrix, fragPos, normal, lightDir, 0.0005, 0.002, 0.08);
     }
 
     return (ambient + (1.0 - shadow) * (diffuse + specular));
