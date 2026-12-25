@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
-#include <iostream>
 #include <string>
 
 class ShadowRenderer {
@@ -25,9 +24,10 @@ public:
 
     // Constructor
     ShadowRenderer(unsigned int shadowW = 1024, unsigned int shadowH = 1024, unsigned int maxPoint = 20, float pointFar = 80.0f, float dir_cull_radius = 300.0f)
-        : SHADOW_WIDTH(shadowW), SHADOW_HEIGHT(shadowH), MAX_POINT_SHADOWS(maxPoint), pointLightFarPlane(pointFar),
-          dirNearDepthMap(0), dirNearDepthFBO(0), dirDepthMap(0), dirDepthFBO(0),
-          spotDepthMap(0), spotDepthFBO(0), globalCullRadius(dir_cull_radius), sharedInstanceVBO(0)
+        : dirNearDepthMap(0), dirNearDepthFBO(0), dirDepthMap(0), dirDepthFBO(0),
+          spotDepthMap(0), spotDepthFBO(0),
+          SHADOW_WIDTH(shadowW), SHADOW_HEIGHT(shadowH), MAX_POINT_SHADOWS(maxPoint), pointLightFarPlane(pointFar),
+          globalCullRadius(dir_cull_radius), sharedInstanceVBO(0)
     {
         pointDepthMaps.assign(MAX_POINT_SHADOWS, 0);
         pointDepthFBOs.assign(MAX_POINT_SHADOWS, 0);
@@ -143,6 +143,9 @@ public:
                           unsigned int screenWidth,
                           unsigned int screenHeight)
     {
+        (void)camera;
+        (void)screenWidth;
+        (void)screenHeight;
         // 1. Save State
         GLint prevViewport[4];
         glGetIntegerv(GL_VIEWPORT, prevViewport);

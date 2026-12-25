@@ -1,0 +1,13 @@
+CompileFlags:
+  CompilationDatabase: build
+---
+If:
+  PathMatch: src/.*\.h
+CompileFlags:
+  Add: [-xc++-header, -std=c++17]
+---
+Diagnostics:
+  Includes:
+    IgnoreHeader:
+      - glm/.*
+      - getopt\.h

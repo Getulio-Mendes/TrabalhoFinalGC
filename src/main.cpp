@@ -1,7 +1,6 @@
 #include <libs/glad.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
 
 #include <iostream>
 #include <memory>
@@ -9,8 +8,6 @@
 
 #include "engine/window.h"
 #include "engine/shader.h"
-#include "engine/model.h"
-#include "engine/primitives.h"
 #include "engine/skybox.h"
 #include "engine/lighting.h"
 #include "engine/ui.h"
@@ -18,7 +15,6 @@
 #include "engine/debug/debug_quad.h"
 #include "engine/cli.h"
 #include "player.h"
-#include "asteroid.h"
 #include "asteroidField.h"
 #include "game_item.h"
 
@@ -43,8 +39,8 @@ int main(int argc, char ** argv)
     }
     PrintActiveConfig(config);
 
-    const char* sceneVertPath = config.debugShader ? config.debugShader->vertexPath : "shaders/vertex.glsl";
-    const char* sceneFragPath = config.debugShader ? config.debugShader->fragmentPath : "shaders/fragment.glsl";
+    const char* sceneVertPath = config.debugShader ? config.debugShader->vertexPath : "shaders/scene/scene.vert";
+    const char* sceneFragPath = config.debugShader ? config.debugShader->fragmentPath : "shaders/scene/scene.frag";
 
     GLFWwindow* window = createWindow(SCR_WIDTH, SCR_HEIGHT, "Space Run", nullptr);
     if (!window) return -1;
@@ -63,9 +59,9 @@ int main(int argc, char ** argv)
     // Main (or selected debug shader)
     Shader shader(sceneVertPath, sceneFragPath);
     // Effects
-    Shader uiShader("shaders/ui_vertex.glsl", "shaders/ui_fragment.glsl");
-    Shader shieldShader("shaders/effects/shield_vertex.glsl", "shaders/effects/shield_fragment.glsl");
-    Shader propulsionShader("shaders/effects/propulsion_vertex.glsl", "shaders/effects/propulsion_fragment.glsl");
+    Shader uiShader("shaders/ui/ui.vert", "shaders/ui/ui.frag");
+    Shader shieldShader("shaders/effects/shield.vert", "shaders/effects/shield.frag");
+    Shader propulsionShader("shaders/effects/propulsion.vert", "shaders/effects/propulsion.frag");
     std::unique_ptr<Shader> debugQuadShader;
     if (config.debugQuad) {
         debugQuadShader = std::make_unique<Shader>(config.debugQuad->vertexPath, config.debugQuad->fragmentPath);
@@ -169,7 +165,7 @@ int main(int argc, char ** argv)
             shader.setInt("dirShadowMap", 11);
             shader.setInt("spotShadowMap", 12);
 
-            for (int i = 0; i < MAX_POINT_LIGHTS; ++i) {
+            for (unsigned int i = 0; i < MAX_POINT_LIGHTS; ++i) {
                 std::string name = "pointShadows[" + std::to_string(i) + "]";
                 shader.setInt(name.c_str(), 13);
             }

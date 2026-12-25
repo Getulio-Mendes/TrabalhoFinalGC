@@ -1,6 +1,8 @@
+#ifndef WINDOW_H
+#define WINDOW_H
 
-#include <GLFW/glfw3.h>
 #include <libs/glad.h>
+#include <GLFW/glfw3.h>
 #include <iostream>
 
 #include "../player.h"
@@ -72,6 +74,7 @@ void processInput(GLFWwindow *window)
 
 void framebuffer_size_callback(GLFWwindow* window, int width, int height)
 {
+    (void)window;
     glViewport(0, 0, width, height);
 }
 
@@ -98,8 +101,11 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos)
 
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 {
+    (void)xoffset;
     WindowContext* ctx = static_cast<WindowContext*>(glfwGetWindowUserPointer(window));
     if (!ctx || !ctx->player) return;
 
     ctx->player->ProcessScroll(static_cast<float>(yoffset));
 }
+
+#endif

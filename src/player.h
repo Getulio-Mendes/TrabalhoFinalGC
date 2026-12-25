@@ -10,7 +10,6 @@
 #include "engine/model.h"
 #include "engine/shader.h"
 #include "engine/primitives.h"
-#include "engine/model.h"
 
 class Player {
 public:

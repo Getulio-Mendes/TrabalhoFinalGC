@@ -10,7 +10,6 @@
 
 #include "engine/model.h"
 #include "engine/shader.h"
-#include "engine/primitives.h"
 #include "asteroid.h"
 
 struct AsteroidField {
@@ -43,7 +42,7 @@ struct AsteroidField {
         this->despawnRadius = despawnRadius;
         this->maxAsteroids = amount;
         this->ySpan = 50.0f;
-        for(unsigned int i = 0; i < amount; i++) {
+        for (int i = 0; i < amount; i++) {
             // Initial generation: 360 degrees, distance [radius, radius + offset*2]
             this->asteroids.push_back(GenerateAsteroid(glm::vec3(0.0f), spawnRadius, despawnRadius, this->ySpan, &this->asteroidModel, asteroidTextures));
         }

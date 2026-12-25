@@ -48,6 +48,7 @@ inline void PrintDebugQuads() {
 inline void RenderDebugQuad(Shader &debugShader, unsigned int textureID,
                             bool isPerspective, float nearPlane, float farPlane,
                             int fbWidth, int fbHeight) {
+  (void)fbHeight;
   static unsigned int quadVAO = 0;
   static unsigned int quadVBO = 0;
 

@@ -23,7 +23,7 @@
       "type": "pickString",
       "description": "Select the executable to run for debugging (choose the built trabalho_gc binary)",
       "options": [
-        "${workspaceFolder}/build/trabalho_gc",
+        "${workspaceFolder}/build/trabalho_gc"
       ]
     },
     {

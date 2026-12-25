@@ -3,7 +3,6 @@
 
 #include "libs/glad.h"
 #include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 #include <vector>
 #include <string>
 #include <iostream>
@@ -17,7 +16,7 @@ public:
     unsigned int textureID;
     Shader shader;
 
-    Skybox() : shader("shaders/skybox_vertex.glsl", "shaders/skybox_fragment.glsl")
+    Skybox() : shader("shaders/skybox/skybox.vert", "shaders/skybox/skybox.frag")
     {
         std::vector<std::string> faces
         {
@@ -131,17 +130,21 @@ private:
             unsigned char *data = stbi_load(faces[i].c_str(), &width, &height, &nrChannels, 0);
             if (data)
             {
-                GLenum format;
+                GLenum format = GL_RGB;
                 if (nrChannels == 1)
                     format = GL_RED;
+                else if (nrChannels == 2)
+                    format = GL_RG;
                 else if (nrChannels == 3)
                     format = GL_RGB;
                 else if (nrChannels == 4)
                     format = GL_RGBA;
 
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
                 glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 
                              0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data
                 );
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
                 stbi_image_free(data);
             }
             else

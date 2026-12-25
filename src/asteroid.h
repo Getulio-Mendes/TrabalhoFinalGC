@@ -6,11 +6,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <vector>
 #include <cstdlib>
-#include <algorithm>
 
 #include "engine/model.h"
 #include "engine/shader.h"
-#include "engine/primitives.h"
 
 enum AsteroidType {
     SMALL,
@@ -34,7 +32,7 @@ public:
     float LocalRadius;
 
     Asteroid(AsteroidType type, glm::vec3 position, int meshIndex, unsigned int textureID, glm::vec3 velocityDir = glm::vec3(0.0f)) 
-        : Type(type), Position(position), MeshIndex(meshIndex), TextureID(textureID), LocalCenter(0.0f), LocalRadius(1.0f) {
+        : Position(position), Type(type), MeshIndex(meshIndex), TextureID(textureID), LocalCenter(0.0f), LocalRadius(1.0f) {
         // Random rotation
         Rotation = glm::vec3(rand() % 360, rand() % 360, rand() % 360);
         // Random rotation velocity
@@ -94,7 +92,7 @@ public:
     void Draw(Shader& shader, Model& model) {
         glm::mat4 modelMatrix = GetModelMatrix();
         shader.setMat4("model", modelMatrix);
-        if (MeshIndex < model.meshes.size())
+        if (MeshIndex >= 0 && static_cast<size_t>(MeshIndex) < model.meshes.size())
             model.meshes[MeshIndex].Draw(shader, TextureID);
     }
 };
@@ -168,7 +166,7 @@ Asteroid GenerateAsteroid(glm::vec3 center, float minRadius, float maxRadius, fl
         textureID = textures[rand() % textures.size()];
 
     Asteroid ast(type, pos, meshIndex, textureID, velocityDir);
-    if (model && meshIndex < model->meshes.size()) {
+    if (model && meshIndex >= 0 && static_cast<size_t>(meshIndex) < model->meshes.size()) {
         ast.LocalCenter = model->meshes[meshIndex].Center;
         ast.LocalRadius = model->meshes[meshIndex].Radius;
     }

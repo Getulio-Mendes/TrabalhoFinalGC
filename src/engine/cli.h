@@ -31,11 +31,11 @@ struct AppConfig {
 // Central registry for debug scene shaders; add new debug shaders here.
 inline const std::vector<DebugShaderInfo> &GetDebugShaders() {
   static const std::vector<DebugShaderInfo> shaders = {
-      {"shadow", DebugShaderMode::Shadow, "shaders/vertex.glsl",
+      {"shadow", DebugShaderMode::Shadow, "shaders/scene/scene.vert",
        "shaders/debug/shadow_debug.frag",
        "Grayscale shadow visibility debug (white = lit, black = shadowed)",
        true, false},
-      {"shadow-rgb", DebugShaderMode::ShadowRgb, "shaders/vertex.glsl",
+      {"shadow-rgb", DebugShaderMode::ShadowRgb, "shaders/scene/scene.vert",
        "shaders/debug/shadow_debug.frag",
        "Per-light shadow mask (R = directional, G = spotlight, B = point "
        "light)",
@@ -201,7 +201,7 @@ inline void PrintActiveConfig(const AppConfig &config) {
   const char *shaderName =
       config.debugShader ? config.debugShader->name : "default";
   const char *shaderPath = config.debugShader ? config.debugShader->fragmentPath
-                                              : "shaders/fragment.glsl";
+                                              : "shaders/scene/scene.frag";
   const char *quadName = config.debugQuad ? config.debugQuad->name : "none";
 
   std::cout << "[Config] shadows=" << (config.useShadows ? "on" : "off")
